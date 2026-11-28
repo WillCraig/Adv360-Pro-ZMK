@@ -1,0 +1,105 @@
+name: Mouse emulation
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: mouse-emulation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  keymap-drawer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install keymap-drawer
+        run: pip install keymap-drawer==0.23.0
+      - name: Parse keymap and draw SVG
+        run: |
+          set -eu
+          mkdir -p artifacts
+          keymap parse -z config/adv360.keymap -o artifacts/adv360.yaml
+          keymap draw -j config/info.json artifacts/adv360.yaml -o artifacts/adv360.svg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: keymap-drawer
+          path: artifacts/
+
+  binding-diff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Self-test, then diff against the base keymap
+        run: |
+          set -eu
+          scripts/binding-diff-self-test.sh
+          base_ref="${GITHUB_BASE_REF:-V3.0}"
+          git fetch origin "${base_ref}"
+          git show "FETCH_HEAD:config/adv360.keymap" > /tmp/base.keymap
+          python3 scripts/binding-diff.py /tmp/base.keymap config/adv360.keymap --labels config/info.json | tee binding-diff.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binding-diff
+          path: binding-diff.txt
+
+  pointing-config:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache west modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            modules/
+            tools/
+            zephyr/
+            bootloader/
+            zmk/
+          key: mouse-west-stable-${{ hashFiles('config/west.yml') }}
+      - name: Build left half and assert CONFIG_ZMK_POINTING
+        run: |
+          set -eu
+          docker run --rm -v "$PWD":/work -w /work zmkfirmware/zmk-build-arm:stable \
+            sh -c 'set -eu
+              git config --global --add safe.directory /work
+              bash bin/get_version.sh ci 0000000 .
+              if [ ! -d .west ]; then west init -l config; fi
+              west update
+              west zephyr-export
+              west build -s zmk/app -d build/left -b adv360_left -- -DZMK_CONFIG=/work/config
+              sh scripts/assert-pointing-config.sh build/left/zephyr/.config
+            '
+
+  behavior-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache west modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            modules/
+            tools/
+            zephyr/
+            bootloader/
+            zmk/
+          key: mouse-west-3.5-${{ hashFiles('config/west.yml') }}
+      - name: Prepare west workspace
+        run: |
+          set -eu
+          docker run --rm -v "$PWD":/work -w /work zmkfirmware/zmk-build-arm:3.5 \
+            sh -c 'set -eu
+              git config --global --add safe.directory /work
+              if [ ! -d .west ]; then west init -l config; fi
+              west update
+            '
+      - name: Run native_posix_64 pointing tests
+        run: |
+          set -eu
+          ADV360_WEST_WORKSPACE="$PWD" J=2 scripts/run-pointing-tests.sh
