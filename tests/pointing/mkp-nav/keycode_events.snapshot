@@ -1,0 +1,15 @@
+press: Button 3 count 1
+press: Mouse buttons set to 0x08
+release: Button 3 count: 0
+release: Button 3 released
+release: Mouse buttons set to 0x00
+press: Button 4 count 1
+press: Mouse buttons set to 0x10
+release: Button 4 count: 0
+release: Button 4 released
+release: Mouse buttons set to 0x00
+press: Button 2 count 1
+press: Mouse buttons set to 0x04
+release: Button 2 count: 0
+release: Button 2 released
+release: Mouse buttons set to 0x00
